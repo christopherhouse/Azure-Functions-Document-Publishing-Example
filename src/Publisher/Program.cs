@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Azure.Identity;
 using Azure.Messaging.ServiceBus;
@@ -25,6 +26,24 @@ if (string.IsNullOrWhiteSpace(fqdn) && string.IsNullOrWhiteSpace(connectionStrin
     return 1;
 }
 
+// Listener must be registered before the ActivitySource is used or Activity.Current stays null.
+using var listener = new ActivityListener
+{
+    ShouldListenTo = _ => true,
+    Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+    SampleUsingParentId = (ref ActivityCreationOptions<string> _) => ActivitySamplingResult.AllDataAndRecorded,
+};
+ActivitySource.AddActivityListener(listener);
+
+using var activitySource = new ActivitySource("DocumentPublishing.Publisher");
+using var rootActivity = activitySource.StartActivity("PublishSharePointEvent", ActivityKind.Producer);
+rootActivity?.SetTag("messaging.system", "servicebus");
+rootActivity?.SetTag("messaging.destination.name", topic);
+rootActivity?.SetTag("sharepoint.siteId", siteId);
+rootActivity?.SetTag("sharepoint.driveId", driveId);
+rootActivity?.SetTag("sharepoint.itemId", itemId);
+rootActivity?.SetTag("sharepoint.fileName", fileName);
+
 await using ServiceBusClient client = !string.IsNullOrWhiteSpace(connectionString)
     ? new ServiceBusClient(connectionString)
     : new ServiceBusClient(fqdn!, new DefaultAzureCredential());
@@ -44,6 +63,7 @@ var evt = new SharePointListUpdatedEvent
         SiteUrl = $"/sites/{siteId}",
     },
 };
+rootActivity?.SetTag("event.id", evt.Id);
 
 var json = JsonSerializer.Serialize(evt, new JsonSerializerOptions { WriteIndented = false });
 var message = new ServiceBusMessage(json)
@@ -53,6 +73,18 @@ var message = new ServiceBusMessage(json)
     Subject = evt.Subject,
 };
 
+// Propagate W3C trace context onto the message so the Function continues the same operation.
+// Functions Worker + App Insights reads "Diagnostic-Id" / "traceparent" from ApplicationProperties.
+if (Activity.Current is { } current)
+{
+    message.ApplicationProperties["Diagnostic-Id"] = current.Id!;
+    message.ApplicationProperties["traceparent"] = current.Id!;
+    if (!string.IsNullOrEmpty(current.TraceStateString))
+    {
+        message.ApplicationProperties["tracestate"] = current.TraceStateString;
+    }
+}
+
 await sender.SendMessageAsync(message);
 
 Console.WriteLine($"Published event {evt.Id} to {topic}");
@@ -60,5 +92,9 @@ Console.WriteLine($"  siteId={siteId}");
 Console.WriteLine($"  driveId={driveId}");
 Console.WriteLine($"  itemId={itemId}");
 Console.WriteLine($"  fileName={fileName}");
+if (rootActivity is not null)
+{
+    Console.WriteLine($"  traceId={rootActivity.TraceId} spanId={rootActivity.SpanId}");
+}
 
 return 0;

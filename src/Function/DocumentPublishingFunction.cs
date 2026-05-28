@@ -1,7 +1,9 @@
+using System.Diagnostics;
 using System.Text.Json;
 using DocumentPublishing.Shared.Events;
 using DocumentPublishing.Shared.SharePoint;
 using DocumentPublishing.Shared.Sitecore;
+using Microsoft.ApplicationInsights;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Extensions.Logging;
 
@@ -11,15 +13,18 @@ public sealed class DocumentPublishingFunction
 {
     private readonly ISharePointClient _sharePoint;
     private readonly ISitecoreClient _sitecore;
+    private readonly TelemetryClient _telemetry;
     private readonly ILogger<DocumentPublishingFunction> _log;
 
     public DocumentPublishingFunction(
         ISharePointClient sharePoint,
         ISitecoreClient sitecore,
+        TelemetryClient telemetry,
         ILogger<DocumentPublishingFunction> log)
     {
         _sharePoint = sharePoint;
         _sitecore = sitecore;
+        _telemetry = telemetry;
         _log = log;
     }
 
@@ -33,9 +38,18 @@ public sealed class DocumentPublishingFunction
         FunctionContext context)
     {
         var ct = context.CancellationToken;
+        var stopwatch = Stopwatch.StartNew();
 
         var evt = JsonSerializer.Deserialize<SharePointListUpdatedEvent>(body)
             ?? throw new InvalidOperationException("Service Bus message body was not a valid SharePointListUpdatedEvent.");
+
+        // Tag the active function span (created by the Functions Worker AI extension) with
+        // SharePoint dimensions so the end-to-end map carries them through.
+        var currentActivity = Activity.Current;
+        currentActivity?.SetTag("sharepoint.siteId", evt.Data.SiteId);
+        currentActivity?.SetTag("sharepoint.driveId", evt.Data.DriveId);
+        currentActivity?.SetTag("sharepoint.itemId", evt.Data.ItemId);
+        currentActivity?.SetTag("event.id", evt.Id);
 
         _log.LogInformation(
             "Received {Type} for site {SiteId} drive {DriveId} item {ItemId}",
@@ -68,8 +82,27 @@ public sealed class DocumentPublishingFunction
 
         await _sitecore.UploadAsync(upload, ct);
 
+        stopwatch.Stop();
+
         _log.LogInformation(
-            "Published {FileName} ({Size} bytes) to Sitecore for source item {ItemId}",
-            metadata.Name, bytes.LongLength, metadata.Id);
+            "Published {FileName} ({Size} bytes) to Sitecore for source item {ItemId} in {DurationMs}ms",
+            metadata.Name, bytes.LongLength, metadata.Id, stopwatch.ElapsedMilliseconds);
+
+        var properties = new Dictionary<string, string>
+        {
+            ["EventId"] = evt.Id,
+            ["EventType"] = evt.Type,
+            ["SiteId"] = evt.Data.SiteId,
+            ["DriveId"] = evt.Data.DriveId,
+            ["ItemId"] = evt.Data.ItemId,
+            ["FileName"] = metadata.Name,
+            ["MimeType"] = metadata.MimeType,
+        };
+        var metrics = new Dictionary<string, double>
+        {
+            ["sizeBytes"] = bytes.LongLength,
+            ["durationMs"] = stopwatch.Elapsed.TotalMilliseconds,
+        };
+        _telemetry.TrackEvent("DocumentPublished", properties, metrics);
     }
 }
