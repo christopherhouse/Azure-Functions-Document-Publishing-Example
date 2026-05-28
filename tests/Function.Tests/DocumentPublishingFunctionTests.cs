@@ -33,17 +33,17 @@ public class DocumentPublishingFunctionTests
         string driveId = "drive-1",
         string itemId = "item-1",
         string fileName = "quarterly-report.pdf") => new()
-    {
-        Id = "evt-123",
-        Subject = $"listItem/{itemId}",
-        Data = new SharePointListUpdatedData
         {
-            SiteId = siteId,
-            DriveId = driveId,
-            ItemId = itemId,
-            FileName = fileName,
-        },
-    };
+            Id = "evt-123",
+            Subject = $"listItem/{itemId}",
+            Data = new SharePointListUpdatedData
+            {
+                SiteId = siteId,
+                DriveId = driveId,
+                ItemId = itemId,
+                FileName = fileName,
+            },
+        };
 
     private static (DocumentPublishingFunction fn, ISharePointClient sp, ISitecoreClient sc, CapturingChannel channel) BuildFunction()
     {
