@@ -1,0 +1,45 @@
+name: lint
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  TF_VERSION: "1.9.0"
+  DOTNET_VERSION: "10.0.x"
+
+jobs:
+  tofu-fmt:
+    name: tofu fmt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: ${{ env.TF_VERSION }}
+
+      - name: tofu fmt -check
+        run: tofu fmt -check -recursive infra/
+
+  dotnet-format:
+    name: dotnet format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: restore
+        run: dotnet restore Azure-Functions-Document-Publishing-Example.sln
+
+      - name: dotnet format --verify-no-changes
+        run: dotnet format Azure-Functions-Document-Publishing-Example.sln --verify-no-changes --no-restore
