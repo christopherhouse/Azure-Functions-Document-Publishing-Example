@@ -38,6 +38,13 @@ jobs:
     defaults:
       run:
         working-directory: ${{ env.WORKDIR }}
+    env:
+      ARM_USE_AZUREAD: "true"
+      ARM_USE_OIDC: "true"
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      TF_VAR_subscription_id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
     steps:
       - uses: actions/checkout@v4
 
@@ -52,28 +59,15 @@ jobs:
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: tofu init
-        env:
-          ARM_USE_AZUREAD: "true"
-          ARM_USE_OIDC: "true"
         run: tofu init
 
       - name: tofu fmt
         run: tofu fmt -check -recursive ../../
 
       - name: tofu validate
-        env:
-          ARM_USE_AZUREAD: "true"
-          ARM_USE_OIDC: "true"
         run: tofu validate
 
       - name: tofu plan
-        env:
-          ARM_USE_AZUREAD: "true"
-          ARM_USE_OIDC: "true"
-          ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-          TF_VAR_subscription_id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
         run: tofu plan -out tfplan -input=false
 
       - uses: actions/upload-artifact@v4
@@ -90,6 +84,13 @@ jobs:
     defaults:
       run:
         working-directory: ${{ env.WORKDIR }}
+    env:
+      ARM_USE_AZUREAD: "true"
+      ARM_USE_OIDC: "true"
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      TF_VAR_subscription_id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
     steps:
       - uses: actions/checkout@v4
 
@@ -104,19 +105,9 @@ jobs:
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: tofu init
-        env:
-          ARM_USE_AZUREAD: "true"
-          ARM_USE_OIDC: "true"
         run: tofu init
 
       - name: tofu apply
-        env:
-          ARM_USE_AZUREAD: "true"
-          ARM_USE_OIDC: "true"
-          ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-          TF_VAR_subscription_id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
         run: tofu apply -auto-approve -input=false
 
   destroy:
@@ -127,6 +118,13 @@ jobs:
     defaults:
       run:
         working-directory: ${{ env.WORKDIR }}
+    env:
+      ARM_USE_AZUREAD: "true"
+      ARM_USE_OIDC: "true"
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      TF_VAR_subscription_id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
     steps:
       - uses: actions/checkout@v4
 
@@ -141,17 +139,7 @@ jobs:
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: tofu init
-        env:
-          ARM_USE_AZUREAD: "true"
-          ARM_USE_OIDC: "true"
         run: tofu init
 
       - name: tofu destroy
-        env:
-          ARM_USE_AZUREAD: "true"
-          ARM_USE_OIDC: "true"
-          ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-          TF_VAR_subscription_id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
         run: tofu destroy -auto-approve -input=false
