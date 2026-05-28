@@ -5,7 +5,7 @@ delete what's done.
 
 ## Current state (snapshot 2026-05-28)
 
-- **Merged:** PR #1 scaffold, PR #2 storage AAD fix, PR #3 function unit tests + CI, PR #4 backlog doc, PR #5 dead-letter handler, PR #6 custom telemetry, PR #7 lint workflow.
+- **Merged:** PR #1 scaffold, PR #2 storage AAD fix, PR #3 function unit tests + CI, PR #4 backlog doc, PR #5 dead-letter handler, PR #6 custom telemetry, PR #7 lint workflow, PR #8 bump GH actions.
 - **Deployed to `rg-azfunc-pub-dev` (Sub `8bd05b2f-...`, East US 2):** all infra applied — Service Bus, ACR, CAE, both container apps, function app + plan + storage, App Insights + LAWS, UAMIs, RBAC, diagnostic settings.
 - **NOT yet deployed:**
   - **Function code** — function app is empty. The `function-app` workflow only triggers on changes under `src/Function/**`, `src/Shared/**`, or `tests/Function.Tests/**`. Any change to those (or `workflow_dispatch`) ships it.
@@ -19,14 +19,7 @@ None as of snapshot. Check `gh pr list` before assuming.
 
 ## Backlog (rough priority order)
 
-### 1. Bump GH Actions to Node 24-compatible versions  *(trivial)*
-GH warned in PR #3's run log: `actions/checkout@v4`, `actions/setup-dotnet@v4`,
-`actions/upload-artifact@v4` are on Node 20 which is deprecated June 2026.
-Either pin to whatever new majors exist, or set `FORCE_JAVASCRIPT_ACTIONS_TO_NODE24=true`.
-
-Files: all three workflows under `.github/workflows/`.
-
-### 2. Dependabot config  *(quick win)*
+### 1. Dependabot config  *(quick win)*
 `.github/dependabot.yml` covering:
 - `nuget` ecosystem on `/` (the .sln globs it)
 - `github-actions` ecosystem on `/`
@@ -34,7 +27,7 @@ Files: all three workflows under `.github/workflows/`.
 
 Weekly schedule, group minor + patch.
 
-### 3. Tighten SharePoint mock  *(medium)*
+### 2. Tighten SharePoint mock  *(medium)*
 Currently the mock generates a fake text doc from the IDs. Replace with:
 - In-memory map keyed by `(siteId, driveId, itemId)` with seeded sample documents (small PDF, text, image)
 - `404` when item not found (so the function's failure-propagation tests have something to hit in integration)
@@ -42,19 +35,19 @@ Currently the mock generates a fake text doc from the IDs. Replace with:
 
 Files: `src/SharePointMock/Program.cs`, possibly a new `DocumentStore` class.
 
-### 4. DevContainer + one-command bringup  *(nice-to-have)*
+### 3. DevContainer + one-command bringup  *(nice-to-have)*
 `.devcontainer/devcontainer.json` with .NET 10 SDK, Docker, OpenTofu, Azure
 CLI, gh. Plus a `Makefile` (or `tasks.json`) wrapping common flows:
 `make local-up` (emulator + both mocks + `func start`), `make publish-event`,
 `make destroy-dev`.
 
-### 5. Integration tests against deployed dev  *(nice-to-have)*
+### 4. Integration tests against deployed dev  *(nice-to-have)*
 A workflow-dispatch-only test that hits the deployed function via the
 publisher CLI, asserts the SharePoint mock saw the GETs and the Sitecore
 mock saw the POST. Runs against real Azure. Needs a way to inspect ACA logs
 or scrape `webhook.site` programmatically.
 
-### 6. README polish + architecture diagram  *(low)*
+### 5. README polish + architecture diagram  *(low)*
 The current ASCII art is fine but a real diagram (Mermaid or D2 in markdown)
 would land better. Plus a "how MI flows" section that an unfamiliar reader
 could follow.
