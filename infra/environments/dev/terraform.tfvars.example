@@ -1,0 +1,8 @@
+subscription_id     = "8bd05b2f-62c5-4def-9869-f0617ebb3970"
+location            = "eastus2"
+environment         = "dev"
+resource_group_name = "rg-azfunc-pub-dev"
+
+# Optional: paste a webhook.site URL to forward "Sitecore" uploads there
+# instead of the local Sitecore mock container app.
+sitecore_webhook_url = ""

@@ -1,0 +1,15 @@
+{
+  "IsEncrypted": false,
+  "Values": {
+    "AzureWebJobsStorage": "UseDevelopmentStorage=true",
+    "FUNCTIONS_WORKER_RUNTIME": "dotnet-isolated",
+
+    "ServiceBusConnection": "Endpoint=sb://localhost;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true;",
+
+    "ServiceBus__TopicName": "sbt-sharepoint-events",
+    "ServiceBus__SubscriptionName": "sbts-publisher",
+
+    "SharePoint__BaseUrl": "http://localhost:8081",
+    "Sitecore__BaseUrl": "http://localhost:8082"
+  }
+}

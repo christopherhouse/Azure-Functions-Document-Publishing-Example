@@ -1,0 +1,75 @@
+name: mocks
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/SharePointMock/**"
+      - "src/SitecoreMock/**"
+      - "src/Shared/**"
+      - ".github/workflows/mocks.yml"
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  RESOURCE_GROUP: rg-azfunc-pub-dev
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    environment: dev
+    strategy:
+      matrix:
+        include:
+          - mock: sharepoint
+            project: src/SharePointMock
+            image: sharepoint-mock
+            app_prefix: ca-azfunc-pub-dev-sp
+          - mock: sitecore
+            project: src/SitecoreMock
+            image: sitecore-mock
+            app_prefix: ca-azfunc-pub-dev-sc
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: resolve ACR + container app names
+        id: resolve
+        run: |
+          acr=$(az acr list -g ${{ env.RESOURCE_GROUP }} --query "[0].name" -o tsv)
+          login_server=$(az acr show -n "$acr" --query loginServer -o tsv)
+          app=$(az containerapp list -g ${{ env.RESOURCE_GROUP }} \
+            --query "[?starts_with(name, '${{ matrix.app_prefix }}')].name | [0]" -o tsv)
+          if [ -z "$acr" ] || [ -z "$app" ]; then
+            echo "ACR or container app not found. Run the infra workflow first." >&2
+            exit 1
+          fi
+          echo "acr=$acr" >> "$GITHUB_OUTPUT"
+          echo "login_server=$login_server" >> "$GITHUB_OUTPUT"
+          echo "app=$app" >> "$GITHUB_OUTPUT"
+
+      - name: az acr login
+        run: az acr login -n ${{ steps.resolve.outputs.acr }}
+
+      - name: build + push image
+        run: |
+          tag=${{ github.sha }}
+          image=${{ steps.resolve.outputs.login_server }}/${{ matrix.image }}:$tag
+          docker build -f ${{ matrix.project }}/Dockerfile -t "$image" .
+          docker push "$image"
+          echo "image=$image" >> "$GITHUB_ENV"
+
+      - name: update container app
+        run: |
+          az containerapp update \
+            -g ${{ env.RESOURCE_GROUP }} \
+            -n ${{ steps.resolve.outputs.app }} \
+            --image "$image"
