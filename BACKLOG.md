@@ -3,15 +3,14 @@
 Living doc so a fresh Claude session can resume cold. Keep entries terse;
 delete what's done.
 
-## Current state (snapshot 2026-05-28)
+## Current state (snapshot 2026-05-29)
 
-- **Merged:** PR #1 scaffold, PR #2 storage AAD fix, PR #3 function unit tests + CI, PR #4 backlog doc, PR #5 dead-letter handler, PR #6 custom telemetry, PR #7 lint workflow, PR #8 bump GH actions, PR #9 dependabot config, PR #10 SharePoint mock store + 404s, PR #11 README polish + Mermaid diagram.
-- **Deployed to `rg-azfunc-pub-dev` (Sub `8bd05b2f-...`, East US 2):** all infra applied — Service Bus, ACR, CAE, both container apps, function app + plan + storage, App Insights + LAWS, UAMIs, RBAC, diagnostic settings.
-- **NOT yet deployed:**
-  - **Function code** — function app is empty. The `function-app` workflow only triggers on changes under `src/Function/**`, `src/Shared/**`, or `tests/Function.Tests/**`. Any change to those (or `workflow_dispatch`) ships it.
-  - **Mock images** — `mocks` workflow only triggers on changes under `src/SharePointMock/**`, `src/SitecoreMock/**`, or `src/Shared/**`. Until it runs, both container apps are on the public `mcr.microsoft.com/k8se/quickstart:latest` placeholder.
+- **Merged:** PR #1 scaffold, PR #2 storage AAD fix, PR #3 function unit tests + CI, PR #4 backlog doc, PR #5 dead-letter handler, PR #6 custom telemetry, PR #7 lint workflow, PR #8 bump GH actions, PR #9 dependabot config, PR #10 SharePoint mock store + 404s, PR #11 README polish + Mermaid diagram, PR #12 integration test workflow.
+- **All infra applied** to `rg-azfunc-pub-dev` (Sub `8bd05b2f-...`, East US 2): Service Bus, ACR, CAE, both container apps, function app + plan + storage, App Insights + LAWS, UAMIs, RBAC, diagnostic settings.
+- **Function code deployed** to `func-azfunc-pub-dev*` via `function-app` workflow (latest run 2026-05-29).
+- **Mock images deployed** to both container apps via `mocks` workflow (latest run 2026-05-29 after the DocumentStore PR).
+- **End-to-end on Azure**: covered by the new `integration` workflow (`workflow_dispatch`), runs happy-path + dead-letter assertions against the live pipeline.
 - **Local SB emulator** ready under `local/service-bus-emulator/`.
-- **End-to-end on Azure has never run** because of the deployment gap above. Pushing any change that touches the relevant paths (or manually dispatching both workflows) closes it.
 
 ## Open PRs
 
@@ -24,12 +23,6 @@ None as of snapshot. Check `gh pr list` before assuming.
 CLI, gh. Plus a `Makefile` (or `tasks.json`) wrapping common flows:
 `make local-up` (emulator + both mocks + `func start`), `make publish-event`,
 `make destroy-dev`.
-
-### 2. Integration tests against deployed dev  *(nice-to-have)*
-A workflow-dispatch-only test that hits the deployed function via the
-publisher CLI, asserts the SharePoint mock saw the GETs and the Sitecore
-mock saw the POST. Runs against real Azure. Needs a way to inspect ACA logs
-or scrape `webhook.site` programmatically.
 
 ## Things I've considered but don't think are worth doing
 
