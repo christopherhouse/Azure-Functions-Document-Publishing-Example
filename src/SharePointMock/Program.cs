@@ -1,8 +1,7 @@
-using System.Text;
 using Azure.Core;
 using Azure.Identity;
 using Azure.Monitor.OpenTelemetry.AspNetCore;
-using DocumentPublishing.Shared.SharePoint;
+using DocumentPublishing.SharePointMock;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -21,32 +20,45 @@ if (!string.IsNullOrWhiteSpace(aiConnString))
     });
 }
 
+builder.Services.AddSingleton<DocumentStore>();
+
 var app = builder.Build();
 
 app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }));
 
-app.MapGet("/sites/{siteId}/drives/{driveId}/items/{itemId}", (string siteId, string driveId, string itemId) =>
-{
-    var item = new DriveItem
+app.MapGet("/_seed/catalog", (DocumentStore store) =>
+    Results.Ok(store.All.Select(d => new
     {
-        Id = itemId,
-        Name = $"document-{itemId}.txt",
-        Size = 0,
-        MimeType = "text/plain",
-        WebUrl = $"https://contoso.sharepoint.com/sites/{siteId}/drives/{driveId}/items/{itemId}",
-        LastModifiedDateTime = DateTimeOffset.UtcNow,
-    };
+        siteId = d.Key.SiteId,
+        driveId = d.Key.DriveId,
+        itemId = d.Key.ItemId,
+        name = d.Name,
+        mimeType = d.MimeType,
+        sizeBytes = d.Content.LongLength,
+    })));
 
-    var content = Encoding.UTF8.GetBytes($"Mock SharePoint document\nSite: {siteId}\nDrive: {driveId}\nItem: {itemId}\nGenerated: {DateTimeOffset.UtcNow:O}\n");
-    item.Size = content.LongLength;
+app.MapGet("/sites/{siteId}/drives/{driveId}/items/{itemId}",
+    (string siteId, string driveId, string itemId, DocumentStore store, ILogger<Program> log) =>
+    {
+        if (!store.TryGet(siteId, driveId, itemId, out var doc))
+        {
+            log.LogWarning("SharePoint mock metadata miss: {SiteId}/{DriveId}/{ItemId}", siteId, driveId, itemId);
+            return Results.NotFound(new { error = "itemNotFound", siteId, driveId, itemId });
+        }
 
-    return Results.Ok(item);
-});
+        return Results.Ok(doc.ToDriveItem());
+    });
 
-app.MapGet("/sites/{siteId}/drives/{driveId}/items/{itemId}/content", (string siteId, string driveId, string itemId) =>
-{
-    var content = Encoding.UTF8.GetBytes($"Mock SharePoint document\nSite: {siteId}\nDrive: {driveId}\nItem: {itemId}\nGenerated: {DateTimeOffset.UtcNow:O}\n");
-    return Results.File(content, "text/plain", $"document-{itemId}.txt");
-});
+app.MapGet("/sites/{siteId}/drives/{driveId}/items/{itemId}/content",
+    (string siteId, string driveId, string itemId, DocumentStore store, ILogger<Program> log) =>
+    {
+        if (!store.TryGet(siteId, driveId, itemId, out var doc))
+        {
+            log.LogWarning("SharePoint mock content miss: {SiteId}/{DriveId}/{ItemId}", siteId, driveId, itemId);
+            return Results.NotFound(new { error = "itemNotFound", siteId, driveId, itemId });
+        }
+
+        return Results.File(doc.Content, doc.MimeType, doc.Name);
+    });
 
 app.Run();
