@@ -38,3 +38,9 @@ variable "placeholder_image" {
   type        = string
   default     = "mcr.microsoft.com/k8se/quickstart:latest"
 }
+
+variable "gha_client_id" {
+  description = "Application (client) ID of the GitHub Actions federated service principal. Used to grant data-plane access for the integration test workflow."
+  type        = string
+  default     = "4d66e196-0ed9-4f7d-9d23-c853699b82e8"
+}

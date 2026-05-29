@@ -1,0 +1,77 @@
+name: integration
+
+on:
+  workflow_dispatch:
+    inputs:
+      poll_timeout_seconds:
+        description: "Happy-path poll timeout (seconds)"
+        required: false
+        default: "360"
+      deadletter_timeout_seconds:
+        description: "Dead-letter poll timeout (seconds)"
+        required: false
+        default: "600"
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  DOTNET_VERSION: "10.0.x"
+  RESOURCE_GROUP: rg-azfunc-pub-dev
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    environment: dev
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: resolve Service Bus + LAWS
+        id: resolve
+        run: |
+          sb_namespace=$(az servicebus namespace list \
+            -g ${{ env.RESOURCE_GROUP }} \
+            --query "[0].name" -o tsv)
+          if [ -z "$sb_namespace" ]; then
+            echo "Service Bus namespace not found in ${{ env.RESOURCE_GROUP }}." >&2
+            exit 1
+          fi
+
+          laws_workspace_id=$(az monitor log-analytics workspace list \
+            -g ${{ env.RESOURCE_GROUP }} \
+            --query "[0].customerId" -o tsv)
+          if [ -z "$laws_workspace_id" ]; then
+            echo "Log Analytics workspace not found in ${{ env.RESOURCE_GROUP }}." >&2
+            exit 1
+          fi
+
+          echo "sb_fqdn=${sb_namespace}.servicebus.windows.net" >> "$GITHUB_OUTPUT"
+          echo "laws_workspace_id=${laws_workspace_id}" >> "$GITHUB_OUTPUT"
+
+      - name: restore
+        run: dotnet restore tests/Integration.Tests/Integration.Tests.csproj
+
+      - name: dotnet test (integration)
+        env:
+          INTEGRATION_SB_NAMESPACE: ${{ steps.resolve.outputs.sb_fqdn }}
+          INTEGRATION_LAWS_WORKSPACE_ID: ${{ steps.resolve.outputs.laws_workspace_id }}
+          INTEGRATION_POLL_TIMEOUT_SECONDS: ${{ inputs.poll_timeout_seconds }}
+          INTEGRATION_DEADLETTER_TIMEOUT_SECONDS: ${{ inputs.deadletter_timeout_seconds }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+        run: |
+          dotnet test tests/Integration.Tests/Integration.Tests.csproj \
+            -c Release --no-restore --nologo \
+            --filter "Category=Integration" \
+            --logger "console;verbosity=normal"
