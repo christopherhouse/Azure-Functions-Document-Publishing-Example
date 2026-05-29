@@ -15,10 +15,13 @@ string? fqdn = config["ServiceBus:Namespace"];
 string? connectionString = config["ServiceBus:ConnectionString"];
 string topic = config["ServiceBus:Topic"] ?? "sbt-sharepoint-events";
 
-string siteId = config["Event:SiteId"] ?? Guid.NewGuid().ToString();
-string driveId = config["Event:DriveId"] ?? Guid.NewGuid().ToString();
-string itemId = config["Event:ItemId"] ?? Guid.NewGuid().ToString();
-string fileName = config["Event:FileName"] ?? $"document-{itemId}.txt";
+// Default to the SharePointMock's seeded "welcome.txt" sample so a no-arg
+// publisher invocation flows end-to-end. Override any of these to publish
+// other seeded items (see `GET /_seed/catalog` on the mock) or to test 404s.
+string siteId = config["Event:SiteId"] ?? "site-default";
+string driveId = config["Event:DriveId"] ?? "drive-default";
+string itemId = config["Event:ItemId"] ?? "item-default";
+string fileName = config["Event:FileName"] ?? "welcome.txt";
 
 if (string.IsNullOrWhiteSpace(fqdn) && string.IsNullOrWhiteSpace(connectionString))
 {
