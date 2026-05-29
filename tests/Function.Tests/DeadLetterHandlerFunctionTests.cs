@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Azure.Messaging.ServiceBus;
 using DocumentPublishing.Function;
 using DocumentPublishing.Shared.Events;
 using Microsoft.ApplicationInsights;
@@ -31,25 +32,31 @@ public class DeadLetterHandlerFunctionTests
         return (fn, channel);
     }
 
-    private static Task Invoke(
-        DeadLetterHandlerFunction fn,
+    private static ServiceBusReceivedMessage DlqMsg(
         string body = "{}",
         string? reason = "MaxDeliveryCountExceeded",
         string? description = "Message delivery count exceeded the maximum allowed.",
         string? messageId = "msg-1",
         int deliveryCount = 11,
         string? contentType = "application/json",
-        string? subject = "listItem/item-1")
+        string? subject = "listItem/item-1",
+        DateTimeOffset? enqueuedTime = null)
     {
-        return fn.ProcessAsync(
-            body: body,
-            deadLetterReason: reason,
-            deadLetterErrorDescription: description,
+        // DeadLetterReason and DeadLetterErrorDescription on ServiceBusReceivedMessage
+        // are surfaced from the underlying broker properties with these keys — the
+        // model factory doesn't expose them as direct parameters.
+        var props = new Dictionary<string, object>();
+        if (reason is not null) props["DeadLetterReason"] = reason;
+        if (description is not null) props["DeadLetterErrorDescription"] = description;
+
+        return ServiceBusModelFactory.ServiceBusReceivedMessage(
+            body: BinaryData.FromString(body),
             messageId: messageId,
             deliveryCount: deliveryCount,
-            enqueuedTime: new DateTimeOffset(2026, 5, 28, 12, 0, 0, TimeSpan.Zero),
+            enqueuedTime: enqueuedTime ?? new DateTimeOffset(2026, 5, 28, 12, 0, 0, TimeSpan.Zero),
             contentType: contentType,
-            subject: subject);
+            subject: subject,
+            properties: props);
     }
 
     private static EventTelemetry SingleEvent(CapturingChannel channel)
@@ -64,7 +71,7 @@ public class DeadLetterHandlerFunctionTests
     {
         var (fn, channel) = Build();
 
-        await Invoke(fn);
+        await fn.ProcessAsync(DlqMsg());
 
         var evt = SingleEvent(channel);
         Assert.Equal("MaxDeliveryCountExceeded", evt.Properties["DeadLetterReason"]);
@@ -93,7 +100,7 @@ public class DeadLetterHandlerFunctionTests
         };
         var body = JsonSerializer.Serialize(sourceEvent);
 
-        await Invoke(fn, body: body);
+        await fn.ProcessAsync(DlqMsg(body: body));
 
         var evt = SingleEvent(channel);
         Assert.Equal("evt-99", evt.Properties["EventId"]);
@@ -109,7 +116,7 @@ public class DeadLetterHandlerFunctionTests
     {
         var (fn, channel) = Build();
 
-        await Invoke(fn, body: "not-json-at-all");
+        await fn.ProcessAsync(DlqMsg(body: "not-json-at-all"));
 
         var evt = SingleEvent(channel);
         Assert.False(evt.Properties.ContainsKey("EventId"));
@@ -122,7 +129,7 @@ public class DeadLetterHandlerFunctionTests
     {
         var (fn, channel) = Build();
 
-        await Invoke(fn, reason: null, description: null);
+        await fn.ProcessAsync(DlqMsg(reason: null, description: null));
 
         var evt = SingleEvent(channel);
         Assert.Equal("(none)", evt.Properties["DeadLetterReason"]);
@@ -134,7 +141,7 @@ public class DeadLetterHandlerFunctionTests
     {
         var (fn, channel) = Build();
 
-        await Invoke(fn, body: "");
+        await fn.ProcessAsync(DlqMsg(body: ""));
 
         var evt = SingleEvent(channel);
         Assert.Equal("0", evt.Properties["BodyLength"]);

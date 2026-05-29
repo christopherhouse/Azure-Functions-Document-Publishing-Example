@@ -37,26 +37,13 @@ public sealed class DocumentPublishingFunction
             Connection = "ServiceBusConnection")]
         ServiceBusReceivedMessage message,
         FunctionContext context)
-    {
-        var body = message.Body?.ToString() ?? string.Empty;
-        return ProcessAsync(
-            body: body,
-            messageId: message.MessageId,
-            deliveryCount: message.DeliveryCount,
-            enqueuedTime: message.EnqueuedTime,
-            ct: context.CancellationToken);
-    }
+        => ProcessAsync(message, context.CancellationToken);
 
-    internal async Task ProcessAsync(
-        string body,
-        string? messageId,
-        int deliveryCount,
-        DateTimeOffset enqueuedTime,
-        CancellationToken ct)
+    internal async Task ProcessAsync(ServiceBusReceivedMessage message, CancellationToken ct)
     {
         var stopwatch = Stopwatch.StartNew();
 
-        var evt = JsonSerializer.Deserialize<SharePointListUpdatedEvent>(body)
+        var evt = message.Body.ToObjectFromJson<SharePointListUpdatedEvent>()
             ?? throw new InvalidOperationException("Service Bus message body was not a valid SharePointListUpdatedEvent.");
 
         // Tag the active function span (created by the Functions Worker AI extension) with
@@ -66,12 +53,12 @@ public sealed class DocumentPublishingFunction
         currentActivity?.SetTag("sharepoint.driveId", evt.Data.DriveId);
         currentActivity?.SetTag("sharepoint.itemId", evt.Data.ItemId);
         currentActivity?.SetTag("event.id", evt.Id);
-        currentActivity?.SetTag("messaging.servicebus.message_id", messageId);
-        currentActivity?.SetTag("messaging.servicebus.delivery_count", deliveryCount);
+        currentActivity?.SetTag("messaging.servicebus.message_id", message.MessageId);
+        currentActivity?.SetTag("messaging.servicebus.delivery_count", message.DeliveryCount);
 
         _log.LogInformation(
             "Received {Type} (messageId {MessageId}, delivery {DeliveryCount}) for site {SiteId} drive {DriveId} item {ItemId}",
-            evt.Type, messageId, deliveryCount, evt.Data.SiteId, evt.Data.DriveId, evt.Data.ItemId);
+            evt.Type, message.MessageId, message.DeliveryCount, evt.Data.SiteId, evt.Data.DriveId, evt.Data.ItemId);
 
         var metadata = await _sharePoint.GetDriveItemAsync(
             evt.Data.SiteId, evt.Data.DriveId, evt.Data.ItemId, ct);
@@ -102,13 +89,13 @@ public sealed class DocumentPublishingFunction
 
         stopwatch.Stop();
 
-        var enqueueLatencyMs = enqueuedTime == default
+        var enqueueLatencyMs = message.EnqueuedTime == default
             ? 0d
-            : (DateTimeOffset.UtcNow - enqueuedTime).TotalMilliseconds;
+            : (DateTimeOffset.UtcNow - message.EnqueuedTime).TotalMilliseconds;
 
         _log.LogInformation(
             "Published {FileName} ({Size} bytes) to Sitecore for source item {ItemId} in {DurationMs}ms (enqueueLatency {EnqueueMs}ms, delivery {DeliveryCount})",
-            metadata.Name, bytes.LongLength, metadata.Id, stopwatch.ElapsedMilliseconds, enqueueLatencyMs, deliveryCount);
+            metadata.Name, bytes.LongLength, metadata.Id, stopwatch.ElapsedMilliseconds, enqueueLatencyMs, message.DeliveryCount);
 
         var properties = new Dictionary<string, string>
         {
@@ -119,8 +106,8 @@ public sealed class DocumentPublishingFunction
             ["ItemId"] = evt.Data.ItemId,
             ["FileName"] = metadata.Name,
             ["MimeType"] = metadata.MimeType,
-            ["MessageId"] = messageId ?? string.Empty,
-            ["DeliveryCount"] = deliveryCount.ToString(),
+            ["MessageId"] = message.MessageId ?? string.Empty,
+            ["DeliveryCount"] = message.DeliveryCount.ToString(),
         };
         var metrics = new Dictionary<string, double>
         {
