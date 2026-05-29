@@ -9,7 +9,6 @@ using Microsoft.ApplicationInsights;
 using Microsoft.ApplicationInsights.Channel;
 using Microsoft.ApplicationInsights.DataContracts;
 using Microsoft.ApplicationInsights.Extensibility;
-using Microsoft.Azure.Functions.Worker;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Xunit;
@@ -55,7 +54,31 @@ public class DocumentPublishingFunctionTests
         return (fn, sp, sc, channel);
     }
 
-    private static FunctionContext Context() => Substitute.For<FunctionContext>();
+    private static Task Invoke(
+        DocumentPublishingFunction fn,
+        SharePointListUpdatedEvent evt,
+        string? messageId = "msg-1",
+        int deliveryCount = 1,
+        DateTimeOffset enqueuedTime = default)
+        => fn.ProcessAsync(
+            body: JsonSerializer.Serialize(evt),
+            messageId: messageId,
+            deliveryCount: deliveryCount,
+            enqueuedTime: enqueuedTime,
+            ct: CancellationToken.None);
+
+    private static Task InvokeRaw(
+        DocumentPublishingFunction fn,
+        string body,
+        string? messageId = "msg-1",
+        int deliveryCount = 1,
+        DateTimeOffset enqueuedTime = default)
+        => fn.ProcessAsync(
+            body: body,
+            messageId: messageId,
+            deliveryCount: deliveryCount,
+            enqueuedTime: enqueuedTime,
+            ct: CancellationToken.None);
 
     [Fact]
     public async Task Run_FetchesMetadataAndContent_FromCorrectSharePointIds()
@@ -68,7 +91,7 @@ public class DocumentPublishingFunctionTests
         sp.DownloadContentAsync("site-A", "drive-B", "item-C", Arg.Any<CancellationToken>())
             .Returns(new MemoryStream(Encoding.UTF8.GetBytes("hello")));
 
-        await fn.Run(JsonSerializer.Serialize(evt), Context());
+        await Invoke(fn, evt);
 
         await sp.Received(1).GetDriveItemAsync("site-A", "drive-B", "item-C", Arg.Any<CancellationToken>());
         await sp.Received(1).DownloadContentAsync("site-A", "drive-B", "item-C", Arg.Any<CancellationToken>());
@@ -99,7 +122,7 @@ public class DocumentPublishingFunctionTests
             Arg.Do<SitecoreUploadRequest>(r => captured = r),
             Arg.Any<CancellationToken>());
 
-        await fn.Run(JsonSerializer.Serialize(SampleEvent()), Context());
+        await Invoke(fn, SampleEvent());
 
         Assert.NotNull(captured);
         Assert.Equal("item-1", captured!.SourceItemId);
@@ -119,7 +142,7 @@ public class DocumentPublishingFunctionTests
         var (fn, _, _, _) = BuildFunction();
 
         await Assert.ThrowsAnyAsync<JsonException>(
-            async () => await fn.Run("not-json", Context()));
+            async () => await InvokeRaw(fn, "not-json"));
     }
 
     [Fact]
@@ -130,7 +153,7 @@ public class DocumentPublishingFunctionTests
             .ReturnsForAnyArgs<DriveItem>(_ => throw new HttpRequestException("404"));
 
         await Assert.ThrowsAsync<HttpRequestException>(
-            async () => await fn.Run(JsonSerializer.Serialize(SampleEvent()), Context()));
+            async () => await Invoke(fn, SampleEvent()));
 
         await sc.DidNotReceiveWithAnyArgs().UploadAsync(default!, default);
     }
@@ -148,7 +171,7 @@ public class DocumentPublishingFunctionTests
             .ReturnsForAnyArgs<Task>(_ => throw new HttpRequestException("503"));
 
         await Assert.ThrowsAsync<HttpRequestException>(
-            async () => await fn.Run(JsonSerializer.Serialize(SampleEvent()), Context()));
+            async () => await Invoke(fn, SampleEvent()));
     }
 
     [Fact]
@@ -168,7 +191,11 @@ public class DocumentPublishingFunctionTests
         sp.DownloadContentAsync(default!, default!, default!, default)
             .ReturnsForAnyArgs(new MemoryStream(bytes));
 
-        await fn.Run(JsonSerializer.Serialize(SampleEvent(siteId: "site-A", driveId: "drive-B", itemId: "item-C")), Context());
+        await Invoke(
+            fn,
+            SampleEvent(siteId: "site-A", driveId: "drive-B", itemId: "item-C"),
+            messageId: "sb-msg-007",
+            deliveryCount: 3);
 
         var evt = Assert.Single(channel.Sent.OfType<EventTelemetry>());
         Assert.Equal("DocumentPublished", evt.Name);
@@ -179,8 +206,11 @@ public class DocumentPublishingFunctionTests
         Assert.Equal("item-C", evt.Properties["ItemId"]);
         Assert.Equal("report.pdf", evt.Properties["FileName"]);
         Assert.Equal("application/pdf", evt.Properties["MimeType"]);
+        Assert.Equal("sb-msg-007", evt.Properties["MessageId"]);
+        Assert.Equal("3", evt.Properties["DeliveryCount"]);
         Assert.Equal(bytes.LongLength, evt.Metrics["sizeBytes"]);
         Assert.True(evt.Metrics["durationMs"] >= 0);
+        Assert.Contains("enqueueLatencyMs", evt.Metrics.Keys);
     }
 
     [Fact]
@@ -195,7 +225,7 @@ public class DocumentPublishingFunctionTests
             .ReturnsForAnyArgs<Task>(_ => throw new HttpRequestException("503"));
 
         await Assert.ThrowsAsync<HttpRequestException>(
-            async () => await fn.Run(JsonSerializer.Serialize(SampleEvent()), Context()));
+            async () => await Invoke(fn, SampleEvent()));
 
         Assert.Empty(channel.Sent.OfType<EventTelemetry>());
     }
@@ -220,12 +250,18 @@ public class DocumentPublishingFunctionTests
         using var activity = source.StartActivity("FunctionInvocation");
         Assert.NotNull(activity);
 
-        await fn.Run(JsonSerializer.Serialize(SampleEvent(siteId: "tag-site", driveId: "tag-drive", itemId: "tag-item")), Context());
+        await Invoke(
+            fn,
+            SampleEvent(siteId: "tag-site", driveId: "tag-drive", itemId: "tag-item"),
+            messageId: "msg-tag-1",
+            deliveryCount: 2);
 
         var tags = activity!.TagObjects.ToDictionary(t => t.Key, t => t.Value?.ToString());
         Assert.Equal("tag-site", tags["sharepoint.siteId"]);
         Assert.Equal("tag-drive", tags["sharepoint.driveId"]);
         Assert.Equal("tag-item", tags["sharepoint.itemId"]);
         Assert.Equal("evt-123", tags["event.id"]);
+        Assert.Equal("msg-tag-1", tags["messaging.servicebus.message_id"]);
+        Assert.Equal("2", tags["messaging.servicebus.delivery_count"]);
     }
 }

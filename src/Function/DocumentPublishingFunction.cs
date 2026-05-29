@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using Azure.Messaging.ServiceBus;
 using DocumentPublishing.Shared.Events;
 using DocumentPublishing.Shared.SharePoint;
 using DocumentPublishing.Shared.Sitecore;
@@ -29,15 +30,30 @@ public sealed class DocumentPublishingFunction
     }
 
     [Function(nameof(DocumentPublishingFunction))]
-    public async Task Run(
+    public Task Run(
         [ServiceBusTrigger(
             topicName: "%ServiceBus:TopicName%",
             subscriptionName: "%ServiceBus:SubscriptionName%",
             Connection = "ServiceBusConnection")]
-        string body,
+        ServiceBusReceivedMessage message,
         FunctionContext context)
     {
-        var ct = context.CancellationToken;
+        var body = message.Body?.ToString() ?? string.Empty;
+        return ProcessAsync(
+            body: body,
+            messageId: message.MessageId,
+            deliveryCount: message.DeliveryCount,
+            enqueuedTime: message.EnqueuedTime,
+            ct: context.CancellationToken);
+    }
+
+    internal async Task ProcessAsync(
+        string body,
+        string? messageId,
+        int deliveryCount,
+        DateTimeOffset enqueuedTime,
+        CancellationToken ct)
+    {
         var stopwatch = Stopwatch.StartNew();
 
         var evt = JsonSerializer.Deserialize<SharePointListUpdatedEvent>(body)
@@ -50,10 +66,12 @@ public sealed class DocumentPublishingFunction
         currentActivity?.SetTag("sharepoint.driveId", evt.Data.DriveId);
         currentActivity?.SetTag("sharepoint.itemId", evt.Data.ItemId);
         currentActivity?.SetTag("event.id", evt.Id);
+        currentActivity?.SetTag("messaging.servicebus.message_id", messageId);
+        currentActivity?.SetTag("messaging.servicebus.delivery_count", deliveryCount);
 
         _log.LogInformation(
-            "Received {Type} for site {SiteId} drive {DriveId} item {ItemId}",
-            evt.Type, evt.Data.SiteId, evt.Data.DriveId, evt.Data.ItemId);
+            "Received {Type} (messageId {MessageId}, delivery {DeliveryCount}) for site {SiteId} drive {DriveId} item {ItemId}",
+            evt.Type, messageId, deliveryCount, evt.Data.SiteId, evt.Data.DriveId, evt.Data.ItemId);
 
         var metadata = await _sharePoint.GetDriveItemAsync(
             evt.Data.SiteId, evt.Data.DriveId, evt.Data.ItemId, ct);
@@ -84,9 +102,13 @@ public sealed class DocumentPublishingFunction
 
         stopwatch.Stop();
 
+        var enqueueLatencyMs = enqueuedTime == default
+            ? 0d
+            : (DateTimeOffset.UtcNow - enqueuedTime).TotalMilliseconds;
+
         _log.LogInformation(
-            "Published {FileName} ({Size} bytes) to Sitecore for source item {ItemId} in {DurationMs}ms",
-            metadata.Name, bytes.LongLength, metadata.Id, stopwatch.ElapsedMilliseconds);
+            "Published {FileName} ({Size} bytes) to Sitecore for source item {ItemId} in {DurationMs}ms (enqueueLatency {EnqueueMs}ms, delivery {DeliveryCount})",
+            metadata.Name, bytes.LongLength, metadata.Id, stopwatch.ElapsedMilliseconds, enqueueLatencyMs, deliveryCount);
 
         var properties = new Dictionary<string, string>
         {
@@ -97,11 +119,14 @@ public sealed class DocumentPublishingFunction
             ["ItemId"] = evt.Data.ItemId,
             ["FileName"] = metadata.Name,
             ["MimeType"] = metadata.MimeType,
+            ["MessageId"] = messageId ?? string.Empty,
+            ["DeliveryCount"] = deliveryCount.ToString(),
         };
         var metrics = new Dictionary<string, double>
         {
             ["sizeBytes"] = bytes.LongLength,
             ["durationMs"] = stopwatch.Elapsed.TotalMilliseconds,
+            ["enqueueLatencyMs"] = enqueueLatencyMs,
         };
         _telemetry.TrackEvent("DocumentPublished", properties, metrics);
     }
