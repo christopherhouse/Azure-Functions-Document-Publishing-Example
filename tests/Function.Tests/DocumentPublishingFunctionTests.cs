@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Threading;
+using Azure.Messaging.ServiceBus;
 using DocumentPublishing.Function;
 using DocumentPublishing.Shared.Events;
 using DocumentPublishing.Shared.SharePoint;
@@ -54,31 +55,25 @@ public class DocumentPublishingFunctionTests
         return (fn, sp, sc, channel);
     }
 
-    private static Task Invoke(
-        DocumentPublishingFunction fn,
+    private static ServiceBusReceivedMessage Msg(
         SharePointListUpdatedEvent evt,
         string? messageId = "msg-1",
         int deliveryCount = 1,
         DateTimeOffset enqueuedTime = default)
-        => fn.ProcessAsync(
-            body: JsonSerializer.Serialize(evt),
+        => ServiceBusModelFactory.ServiceBusReceivedMessage(
+            body: BinaryData.FromString(JsonSerializer.Serialize(evt)),
             messageId: messageId,
             deliveryCount: deliveryCount,
-            enqueuedTime: enqueuedTime,
-            ct: CancellationToken.None);
+            enqueuedTime: enqueuedTime);
 
-    private static Task InvokeRaw(
-        DocumentPublishingFunction fn,
+    private static ServiceBusReceivedMessage RawMsg(
         string body,
         string? messageId = "msg-1",
-        int deliveryCount = 1,
-        DateTimeOffset enqueuedTime = default)
-        => fn.ProcessAsync(
-            body: body,
+        int deliveryCount = 1)
+        => ServiceBusModelFactory.ServiceBusReceivedMessage(
+            body: BinaryData.FromString(body),
             messageId: messageId,
-            deliveryCount: deliveryCount,
-            enqueuedTime: enqueuedTime,
-            ct: CancellationToken.None);
+            deliveryCount: deliveryCount);
 
     [Fact]
     public async Task Run_FetchesMetadataAndContent_FromCorrectSharePointIds()
@@ -91,7 +86,7 @@ public class DocumentPublishingFunctionTests
         sp.DownloadContentAsync("site-A", "drive-B", "item-C", Arg.Any<CancellationToken>())
             .Returns(new MemoryStream(Encoding.UTF8.GetBytes("hello")));
 
-        await Invoke(fn, evt);
+        await fn.ProcessAsync(Msg(evt), CancellationToken.None);
 
         await sp.Received(1).GetDriveItemAsync("site-A", "drive-B", "item-C", Arg.Any<CancellationToken>());
         await sp.Received(1).DownloadContentAsync("site-A", "drive-B", "item-C", Arg.Any<CancellationToken>());
@@ -122,7 +117,7 @@ public class DocumentPublishingFunctionTests
             Arg.Do<SitecoreUploadRequest>(r => captured = r),
             Arg.Any<CancellationToken>());
 
-        await Invoke(fn, SampleEvent());
+        await fn.ProcessAsync(Msg(SampleEvent()), CancellationToken.None);
 
         Assert.NotNull(captured);
         Assert.Equal("item-1", captured!.SourceItemId);
@@ -142,7 +137,7 @@ public class DocumentPublishingFunctionTests
         var (fn, _, _, _) = BuildFunction();
 
         await Assert.ThrowsAnyAsync<JsonException>(
-            async () => await InvokeRaw(fn, "not-json"));
+            async () => await fn.ProcessAsync(RawMsg("not-json"), CancellationToken.None));
     }
 
     [Fact]
@@ -153,7 +148,7 @@ public class DocumentPublishingFunctionTests
             .ReturnsForAnyArgs<DriveItem>(_ => throw new HttpRequestException("404"));
 
         await Assert.ThrowsAsync<HttpRequestException>(
-            async () => await Invoke(fn, SampleEvent()));
+            async () => await fn.ProcessAsync(Msg(SampleEvent()), CancellationToken.None));
 
         await sc.DidNotReceiveWithAnyArgs().UploadAsync(default!, default);
     }
@@ -171,7 +166,7 @@ public class DocumentPublishingFunctionTests
             .ReturnsForAnyArgs<Task>(_ => throw new HttpRequestException("503"));
 
         await Assert.ThrowsAsync<HttpRequestException>(
-            async () => await Invoke(fn, SampleEvent()));
+            async () => await fn.ProcessAsync(Msg(SampleEvent()), CancellationToken.None));
     }
 
     [Fact]
@@ -191,11 +186,11 @@ public class DocumentPublishingFunctionTests
         sp.DownloadContentAsync(default!, default!, default!, default)
             .ReturnsForAnyArgs(new MemoryStream(bytes));
 
-        await Invoke(
-            fn,
-            SampleEvent(siteId: "site-A", driveId: "drive-B", itemId: "item-C"),
-            messageId: "sb-msg-007",
-            deliveryCount: 3);
+        await fn.ProcessAsync(
+            Msg(SampleEvent(siteId: "site-A", driveId: "drive-B", itemId: "item-C"),
+                messageId: "sb-msg-007",
+                deliveryCount: 3),
+            CancellationToken.None);
 
         var evt = Assert.Single(channel.Sent.OfType<EventTelemetry>());
         Assert.Equal("DocumentPublished", evt.Name);
@@ -225,7 +220,7 @@ public class DocumentPublishingFunctionTests
             .ReturnsForAnyArgs<Task>(_ => throw new HttpRequestException("503"));
 
         await Assert.ThrowsAsync<HttpRequestException>(
-            async () => await Invoke(fn, SampleEvent()));
+            async () => await fn.ProcessAsync(Msg(SampleEvent()), CancellationToken.None));
 
         Assert.Empty(channel.Sent.OfType<EventTelemetry>());
     }
@@ -250,11 +245,11 @@ public class DocumentPublishingFunctionTests
         using var activity = source.StartActivity("FunctionInvocation");
         Assert.NotNull(activity);
 
-        await Invoke(
-            fn,
-            SampleEvent(siteId: "tag-site", driveId: "tag-drive", itemId: "tag-item"),
-            messageId: "msg-tag-1",
-            deliveryCount: 2);
+        await fn.ProcessAsync(
+            Msg(SampleEvent(siteId: "tag-site", driveId: "tag-drive", itemId: "tag-item"),
+                messageId: "msg-tag-1",
+                deliveryCount: 2),
+            CancellationToken.None);
 
         var tags = activity!.TagObjects.ToDictionary(t => t.Key, t => t.Value?.ToString());
         Assert.Equal("tag-site", tags["sharepoint.siteId"]);

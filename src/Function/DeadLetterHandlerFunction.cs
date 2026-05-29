@@ -28,44 +28,30 @@ public sealed class DeadLetterHandlerFunction
             Connection = "ServiceBusConnection")]
         ServiceBusReceivedMessage message,
         FunctionContext context)
-    {
-        return ProcessAsync(
-            body: message.Body?.ToString() ?? string.Empty,
-            deadLetterReason: message.DeadLetterReason,
-            deadLetterErrorDescription: message.DeadLetterErrorDescription,
-            messageId: message.MessageId,
-            deliveryCount: message.DeliveryCount,
-            enqueuedTime: message.EnqueuedTime,
-            contentType: message.ContentType,
-            subject: message.Subject);
-    }
+        => ProcessAsync(message);
 
-    internal Task ProcessAsync(
-        string body,
-        string? deadLetterReason,
-        string? deadLetterErrorDescription,
-        string? messageId,
-        int deliveryCount,
-        DateTimeOffset enqueuedTime,
-        string? contentType,
-        string? subject)
+    internal Task ProcessAsync(ServiceBusReceivedMessage message)
     {
-        var reason = deadLetterReason ?? "(none)";
-        var description = deadLetterErrorDescription ?? "(none)";
+        var reason = message.DeadLetterReason ?? "(none)";
+        var description = message.DeadLetterErrorDescription ?? "(none)";
+        // BinaryData.ToString() throws on a zero-byte backing buffer instead of returning ""; guard.
+        var body = message.Body is { } bd && bd.ToMemory().Length > 0
+            ? bd.ToString()
+            : string.Empty;
 
         _log.LogError(
             "Dead-lettered message {MessageId} (delivery {DeliveryCount}): {Reason} — {Description}. Body: {Body}",
-            messageId, deliveryCount, reason, description, body);
+            message.MessageId, message.DeliveryCount, reason, description, body);
 
         var props = new Dictionary<string, string>
         {
             ["DeadLetterReason"] = reason,
             ["DeadLetterErrorDescription"] = description,
-            ["MessageId"] = messageId ?? string.Empty,
-            ["DeliveryCount"] = deliveryCount.ToString(),
-            ["EnqueuedTime"] = enqueuedTime.ToString("O"),
-            ["ContentType"] = contentType ?? string.Empty,
-            ["Subject"] = subject ?? string.Empty,
+            ["MessageId"] = message.MessageId ?? string.Empty,
+            ["DeliveryCount"] = message.DeliveryCount.ToString(),
+            ["EnqueuedTime"] = message.EnqueuedTime.ToString("O"),
+            ["ContentType"] = message.ContentType ?? string.Empty,
+            ["Subject"] = message.Subject ?? string.Empty,
             ["BodyLength"] = body.Length.ToString(),
         };
 
