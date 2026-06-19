@@ -33,7 +33,7 @@ jobs:
             image: sitecore-mock
             app_prefix: ca-azfunc-pub-dev-sc
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - uses: azure/login@v3
         with:
